@@ -1,10 +1,19 @@
 """
 PDFu unlock engine.
 
-Uses pikepdf, the Python binding to qpdf. Unlocking is the same operation as
-``qpdf --decrypt``: the file is re-written without its encryption dictionary,
-so print / copy / edit restrictions are gone. Nothing is re-rendered or
-flattened; pages, form fields, bookmarks, layers and images are kept.
+Uses pikepdf, the Python binding to qpdf. Unlocking does up to two things:
+
+* **Decrypts** (the same operation as ``qpdf --decrypt``): the file is
+  re-written without its encryption dictionary, so print / copy / edit
+  restrictions are gone.
+* **Flattens digital signatures** (see :mod:`pdfu.signatures`): a signed or
+  certified PDF isn't encrypted, but viewers block editing on it. Each
+  signature's visible appearance is painted onto the page exactly where it
+  was, and the signature itself is removed, so the copy looks the same and
+  can be edited.
+
+Nothing else is re-rendered or flattened; pages, form fields, markups,
+bookmarks, layers and images are kept.
 
 Rules this module guarantees:
 
@@ -13,7 +22,8 @@ Rules this module guarantees:
   overwritten: ``_Unlocked_2.pdf``, ``_Unlocked_3.pdf`` ... are used instead.
 * The copy is written to a temporary ``.part`` file first and only renamed to
   its real name once it is complete, so a failure never leaves half a PDF.
-* A file that is not encrypted is reported as such and no copy is made.
+* A file that is neither encrypted nor signed is reported as such and no copy
+  is made.
 * A file that needs a password just to OPEN raises :class:`PasswordNeeded`.
   Passwords are only held in memory by the caller; this module never stores
   them.
@@ -28,10 +38,12 @@ from typing import Callable, Iterable
 
 import pikepdf
 
+from .signatures import drop_usage_rights, flatten_signatures, inspect_signatures
+
 SUFFIX = "_Unlocked"
 
-LOCKED = "locked"                  # encrypted with restrictions, opens without a password
-NOT_ENCRYPTED = "not_encrypted"    # nothing to unlock
+LOCKED = "locked"                  # encrypted with restrictions and/or digitally signed
+NOT_ENCRYPTED = "not_encrypted"    # neither encrypted nor signed: nothing to unlock
 UNLOCKED = "unlocked"              # result: a copy was written
 
 ProgressFn = Callable[[int, str], None]
@@ -55,9 +67,12 @@ class PdfInfo:
     status: str                 # LOCKED or NOT_ENCRYPTED
     can_print: bool
     can_copy: bool
-    can_edit: bool
+    can_edit: bool              # False if encryption or a signature blocks editing
+    encrypted: bool             # has an encryption dictionary (password security)
     certified: bool             # has a certification (DocMDP) signature
     signed: bool                # has one or more digital signatures
+    signatures: int             # how many signed signature fields
+    signers: list[str]          # signer names, as stored in the signatures
     needed_password: bool       # an open password had to be used
 
     def to_dict(self) -> dict:
@@ -71,6 +86,8 @@ class UnlockResult:
     certified: bool
     signed: bool
     steps: list[str] = field(default_factory=list)
+    decrypted: bool = False             # encryption was removed
+    signatures_removed: int = 0         # signatures flattened into page content
 
 
 def is_pdf_name(path: str | os.PathLike) -> bool:
@@ -91,21 +108,6 @@ def unique_path(path: Path) -> Path:
         if not candidate.exists():
             return candidate
         n += 1
-
-
-def _signature_flags(pdf: pikepdf.Pdf) -> tuple[bool, bool]:
-    """Detect a certification (DocMDP) signature and ordinary digital signatures."""
-    certified = signed = False
-    try:
-        perms = pdf.Root.get("/Perms")
-        if perms is not None and "/DocMDP" in perms:
-            certified = True
-        acro = pdf.Root.get("/AcroForm")
-        if acro is not None and int(acro.get("/SigFlags", 0)) & 1:
-            signed = True
-    except Exception:  # odd/malformed structures: just report "not signed"
-        pass
-    return certified, signed or certified
 
 
 def _open(path: Path, passwords: Iterable[str]) -> tuple[pikepdf.Pdf, str]:
@@ -143,20 +145,22 @@ def inspect_pdf(path: str | os.PathLike, passwords: Iterable[str] = ("",)) -> tu
     size = src.stat().st_size
     pdf, pw = _open(src, passwords)
     with pdf:
-        certified, signed = _signature_flags(pdf)
+        sigs = inspect_signatures(pdf)
         try:
             pages = len(pdf.pages)
         except Exception:
             pages = 0
-        if pdf.is_encrypted:
+        encrypted = pdf.is_encrypted
+        if encrypted:
             allow = pdf.allow
-            status = LOCKED
             can_print = bool(allow.print_lowres or allow.print_highres)
             can_copy = bool(allow.extract)
             can_edit = bool(allow.modify_other)
         else:
-            status = NOT_ENCRYPTED
             can_print = can_copy = can_edit = True
+        if sigs.signed:
+            can_edit = False            # viewers block changes that would break the signature
+        status = LOCKED if encrypted or sigs.signed else NOT_ENCRYPTED
     info = PdfInfo(
         path=str(src),
         name=src.name,
@@ -167,8 +171,11 @@ def inspect_pdf(path: str | os.PathLike, passwords: Iterable[str] = ("",)) -> tu
         can_print=can_print,
         can_copy=can_copy,
         can_edit=can_edit,
-        certified=certified,
-        signed=signed,
+        encrypted=encrypted,
+        certified=sigs.certified,
+        signed=sigs.signed,
+        signatures=sigs.signatures,
+        signers=sigs.signers,
         needed_password=pw != "",
     )
     return info, pw
@@ -181,10 +188,13 @@ def unlock_pdf(
     progress: ProgressFn | None = None,
 ) -> UnlockResult:
     """
-    Write an unrestricted copy of ``src`` into ``out_dir`` (default: next to it).
+    Write an unrestricted copy of ``src`` into ``out_dir`` (default: next to it):
+    decrypted if it was encrypted, and with its digital signatures flattened if
+    it was signed.
 
     ``progress(percent, step)`` is called as work advances; ``step`` is one of
-    ``open``, ``restrictions``, ``password``, ``clearing``, ``writing``, ``done``.
+    ``open``, ``restrictions``, ``password``, ``signed``, ``clearing``,
+    ``signatures``, ``writing``, ``done``.
     """
     src = Path(src)
     report = progress or (lambda pct, step: None)
@@ -198,13 +208,23 @@ def unlock_pdf(
     step(2, "open")
     pdf, _ = _open(src, [password] if password else [""])
     with pdf:
-        certified, signed = _signature_flags(pdf)
-        if not pdf.is_encrypted:
+        sigs = inspect_signatures(pdf)
+        encrypted = pdf.is_encrypted
+        if not encrypted and not sigs.signed:
             step(100, "done")
-            return UnlockResult(NOT_ENCRYPTED, None, certified, signed, steps)
+            return UnlockResult(NOT_ENCRYPTED, None, sigs.certified, sigs.signed, steps)
 
-        step(25, "password" if password else "restrictions")
-        step(45, "clearing")
+        if encrypted:
+            step(25, "password" if password else "restrictions")
+            step(40, "clearing")
+        else:
+            step(25, "signed")
+        removed = 0
+        if sigs.signed:
+            step(45, "signatures")
+            removed = flatten_signatures(pdf)
+        else:
+            drop_usage_rights(pdf)
 
         target_dir = Path(out_dir) if out_dir else src.parent
         out = unique_path(target_dir / output_name(src))
@@ -225,7 +245,8 @@ def unlock_pdf(
             raise
     os.replace(tmp, out)  # appears under its real name only once complete
     step(100, "done")
-    return UnlockResult(UNLOCKED, out, certified, signed, steps)
+    return UnlockResult(UNLOCKED, out, sigs.certified, sigs.signed, steps,
+                        decrypted=encrypted, signatures_removed=removed)
 
 
 def qpdf_version() -> str:

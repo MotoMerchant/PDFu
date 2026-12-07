@@ -188,12 +188,14 @@ class Api:
 
             result = engine.unlock_pdf(path, dest or None, self._password_for.get(_key(path), ""), progress)
             if result.outcome == engine.NOT_ENCRYPTED:
-                return {"ok": False, "kind": "not_encrypted", "message": "THIS PDF ISN'T LOCKED. NO COPY NEEDED."}
+                return {"ok": False, "kind": "not_encrypted",
+                        "message": "THIS PDF ISN'T LOCKED OR SIGNED. NO COPY NEEDED."}
             if dest:
                 self._settings.add_recent_folder(dest)
             out = result.output
             return {"ok": True, "out_path": str(out), "out_dir": str(out.parent), "out_name": out.name,
-                    "same_folder": not dest, "signed": result.signed, "certified": result.certified}
+                    "same_folder": not dest, "signed": result.signed, "certified": result.certified,
+                    "decrypted": result.decrypted, "signatures_removed": result.signatures_removed}
         except engine.PasswordNeeded:
             return {"ok": False, "kind": "password", "message": "THE PASSWORD NO LONGER OPENS THIS FILE."}
         except engine.PdfReadError:

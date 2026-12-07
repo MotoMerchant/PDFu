@@ -82,11 +82,6 @@ def test_missing_file(pdfs):
         engine.inspect_pdf(pdfs["dir"] / "gone.pdf")
 
 
-def test_certification_signature_flags(pdfs):
-    info, _ = engine.inspect_pdf(pdfs["sealed"])
-    assert info.status == engine.NOT_ENCRYPTED and info.certified and info.signed
-    result = engine.unlock_pdf(pdfs["sealed_locked"])
-    assert result.outcome == engine.UNLOCKED and result.certified and result.signed
 
 
 def test_progress_is_reported_in_order(pdfs):

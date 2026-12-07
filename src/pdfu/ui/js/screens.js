@@ -80,6 +80,21 @@
   function yn(v) { return v ? 'YES' : 'NO'; }
   function perms(f) { return 'PRINT:' + yn(f.can_print) + ' COPY:' + yn(f.can_copy) + ' EDIT:' + yn(f.can_edit); }
   function outName(name) { return String(name || '').replace(/\.pdf$/i, '') + '_Unlocked.pdf'; }
+  function plural(n, word) { return n > 1 ? n + ' ' + word + 'S' : word; }
+  /* "SIGNED BY ANA RUIZ", "CERTIFIED BY ANA RUIZ & LEE KIM", "SIGNED BY ANA RUIZ +2 MORE" */
+  function signedBy(f) {
+    var who = (f.signers || []).map(function (s) { return String(s).toUpperCase(); });
+    var label = f.certified ? 'CERTIFIED' : 'DIGITALLY SIGNED';
+    if (!who.length) return label + '.';
+    var names = who.length <= 2 ? who.join(' & ') : who[0] + ' +' + (who.length - 1) + ' MORE';
+    return (f.certified ? 'CERTIFIED' : 'SIGNED') + ' BY ' + names + '.';
+  }
+  function lockTags(f) {
+    var tags = '';
+    if (f.encrypted !== false) tags += '<span class="tag">LOCKED</span>';
+    if (f.signed) tags += '<span class="tag">SIGNED</span>';
+    return tags;
+  }
   function nextLabel(queue) { return queue > 0 ? 'LOAD NEXT (' + queue + ')' : 'LOAD NEXT'; }
 
   var Screens = {
@@ -112,14 +127,17 @@
           '<div class="mid">YOU\'LL PICK THE FOLDER AFTER [UNLOCK]</div>';
       var notes = [];
       if (f.needed_password) notes.push('OPEN PASSWORD ACCEPTED. THE COPY WILL OPEN WITHOUT ONE.');
-      if (f.signed) notes.push('NOTE: SIGNATURES IN THE COPY WILL SHOW AS INVALID.');
+      if (f.signed) {
+        notes.push(signedBy(f));
+        notes.push('THE COPY KEEPS HOW IT LOOKS, NOT THE DIGITAL SIGNATURE.');
+      }
       return pwin('FILE LOADED',
         '<div class="pwin-body">' +
           '<div class="info-row">' + icon('lock', 80, ' style="flex:none"') +
             '<div class="info-col">' +
               '<div class="fname">' + esc(f.name) + '</div>' +
               '<div class="meta">' + inLine(f) + '</div>' +
-              '<div class="tags"><span class="tag">LOCKED</span><span class="perms">' + perms(f) + '</span></div>' +
+              '<div class="tags">' + lockTags(f) + '<span class="perms">' + perms(f) + '</span></div>' +
             '</div>' +
           '</div>' +
           '<div class="dash-box">' + where + '</div>' +
@@ -151,9 +169,7 @@
 
     notlocked: function (c) {
       var f = c.file;
-      var msg = f.certified
-        ? 'EDITING IS BLOCKED BY A CERTIFICATION SIGNATURE (A DIGITAL SEAL). THAT ISN\'T ENCRYPTION, AND PDFU DOESN\'T REMOVE IT.'
-        : 'THIS PDF HAS NO RESTRICTIONS. NO COPY NEEDED.';
+      var msg = 'THIS PDF HAS NO RESTRICTIONS OR DIGITAL SIGNATURES. NO COPY NEEDED.';
       return pwin('NO LOCK FOUND',
         '<div class="pwin-body">' +
           '<div class="info-row">' + icon('unlock', 80, ' style="flex:none"') +
@@ -200,7 +216,9 @@
 
     done: function (c) {
       var r = c.result;
-      var notes = r.signed ? '<div class="note">NOTE: SIGNATURES IN THE COPY WILL SHOW AS INVALID.</div>' : '';
+      var notes = r.signed
+        ? '<div class="note">' + esc(plural(r.signatures_removed || 1, 'SIGNATURE')) + ' FLATTENED: STILL VISIBLE, NO LONGER VERIFIABLE.</div>'
+        : '';
       return pwin('COMPLETE',
         '<div class="pwin-body" style="padding:22px 24px;gap:20px">' +
           '<div class="info-row">' + icon('unlock', 80, ' style="flex:none"') +
@@ -247,7 +265,7 @@
               '<div class="meta">MODEL PU-1 · QPDF ' + esc(c.qpdf) + ' BUILT IN</div>' +
             '</div>' +
           '</div>' +
-          '<div class="dash-box">REMOVES PRINT, COPY AND EDIT RESTRICTIONS AND SAVES AN UNLOCKED COPY. THE ORIGINAL IS NEVER CHANGED.</div>' +
+          '<div class="dash-box">REMOVES PRINT, COPY AND EDIT RESTRICTIONS, FLATTENS DIGITAL SIGNATURES, AND SAVES AN UNLOCKED COPY. THE ORIGINAL IS NEVER CHANGED.</div>' +
           '<div class="note">ONLY UNLOCK FILES YOU\'RE ALLOWED TO MODIFY.<br>KEYS: CTRL+O OPEN · ENTER UNLOCK · ESC BACK</div>' +
           '<div class="btn-row"><button type="button" class="pix-btn primary" data-action="about-close">OK</button></div>' +
         '</div>', { closeAction: 'about-close', width: 500 });
@@ -255,12 +273,15 @@
   };
 
   /* The log lines under the progress bar; shown once the engine reports the step. */
-  Screens.logLines = function (steps, shownPct, name) {
+  Screens.logLines = function (steps, shownPct, name, sigCount) {
+    var sigs = plural(sigCount || 1, 'SIGNATURE');
     var LINES = [
       { step: 'open', at: 0, text: '> READING ENCRYPTION DICTIONARY' },
       { step: 'restrictions', at: 25, text: '> OWNER RESTRICTIONS FOUND' },
       { step: 'password', at: 25, text: '> OPEN PASSWORD ACCEPTED' },
-      { step: 'clearing', at: 45, text: '> CLEARING PERMISSION FLAGS' },
+      { step: 'signed', at: 25, text: '> DIGITAL ' + sigs + ' FOUND' },
+      { step: 'clearing', at: 40, text: '> CLEARING PERMISSION FLAGS' },
+      { step: 'signatures', at: 45, text: '> FLATTENING ' + sigs },
       { step: 'writing', at: 70, text: '> WRITING ' + outName(name).toUpperCase() }
     ];
     return LINES.filter(function (l) { return steps.indexOf(l.step) >= 0 && shownPct >= l.at; })

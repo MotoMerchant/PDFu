@@ -75,3 +75,14 @@ def test_window_geometry():
     assert window_size("small", 1.0) == (820, 844)
     assert window_size("normal", 2.0) == (1640, 1756)
     assert 0.5 <= fit_zoom("small") <= 1.0 and LAYOUT["normal"]["zoom"] == 2.0
+
+
+def test_signed_pdf_is_unlockable_through_the_api(api, pdfs):
+    info = api.inspect(str(pdfs["signed"]))
+    assert info["status"] == "locked" and info["signed"] and not info["encrypted"]
+    assert info["signers"] == ["Jordan Reyes"] and info["can_edit"] is False
+    result = api.unlock(str(pdfs["signed"]))
+    assert result["ok"] and result["signatures_removed"] == 1 and result["decrypted"] is False
+    assert result["out_name"] == "S-401 Steel Details (signed)_Unlocked.pdf"
+    both = api.unlock(str(pdfs["sealed_locked"]))
+    assert both["ok"] and both["decrypted"] is True and both["signatures_removed"] == 1

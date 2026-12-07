@@ -37,7 +37,29 @@ def _check_engine(lines: list[str]) -> None:
             assert not out.is_encrypted, "copy is still encrypted"
             assert len(out.pages) == 1, "page count changed"
         assert src.read_bytes() == before, "original was modified"
-    lines.append(f"engine: pikepdf {engine.pikepdf_version()}, qpdf {engine.qpdf_version()} - unlock OK")
+
+        # A signed (not encrypted) drawing: counts as locked, and unlocking flattens the signature.
+        signed = Path(tmp) / "Selftest Signed.pdf"
+        pdf = pikepdf.new()
+        pdf.add_blank_page(page_size=(612, 792))
+        page = pdf.pages[0]
+        look = pdf.make_stream(b"0 0 0 RG 2 w 5 5 m 95 35 l S")
+        look.Type, look.Subtype, look.BBox = pikepdf.Name.XObject, pikepdf.Name.Form, [0, 0, 100, 40]
+        value = pdf.make_indirect(pikepdf.Dictionary(Type=pikepdf.Name.Sig, Name=pikepdf.String("Selftest")))
+        widget = pdf.make_indirect(pikepdf.Dictionary(
+            Type=pikepdf.Name.Annot, Subtype=pikepdf.Name.Widget, FT=pikepdf.Name.Sig, T=pikepdf.String("Sig"),
+            Rect=[400, 80, 500, 120], F=4, P=page.obj, V=value, AP=pikepdf.Dictionary(N=look)))
+        page.obj.Annots = pikepdf.Array([widget])
+        pdf.Root.AcroForm = pikepdf.Dictionary(Fields=pikepdf.Array([widget]), SigFlags=3)
+        pdf.save(signed)
+
+        info, _ = engine.inspect_pdf(signed)
+        assert info.status == engine.LOCKED and info.signed and not info.encrypted, "signature not detected"
+        result = engine.unlock_pdf(signed)
+        assert result.signatures_removed == 1, "signature not flattened"
+        with pikepdf.open(result.output) as out:
+            assert "/SigFlags" not in out.Root.AcroForm and "/Annots" not in out.pages[0].obj, "signature left behind"
+    lines.append(f"engine: pikepdf {engine.pikepdf_version()}, qpdf {engine.qpdf_version()} - unlock + flatten OK")
 
 
 def _check_ui(lines: list[str]) -> None:

@@ -38,6 +38,7 @@
       'Invoice_0412.pdf':             { folder: 'C:\\DOCS\\BILLING', size: 319488, pages: 2, kind: 'locked' },
       'S-201 Framing Plan.pdf':       { folder: 'C:\\PROJECTS\\2026 WAREHOUSE\\DRAWINGS', size: 9017753, pages: 36, kind: 'password' },
       'A-101 Floor Plan.pdf':         { folder: 'C:\\PROJECTS\\2026 WAREHOUSE\\DRAWINGS', size: 2411724, pages: 1, kind: 'clean' },
+      'S-001 General Notes.pdf':      { folder: 'C:\\PROJECTS\\2026 WAREHOUSE\\DRAWINGS', size: 14848038, pages: 76, kind: 'signed' },
       'Bad download.pdf':             { folder: 'C:\\USERS\\YOU\\DOWNLOADS', size: 1820, pages: 0, kind: 'broken' }
     };
     var unlockedPw = {};
@@ -51,11 +52,14 @@
     }
     function info(path, sample) {
       var p = parts(path);
-      var locked = sample.kind !== 'clean';
+      var signed = sample.kind === 'signed';
+      var encrypted = sample.kind !== 'clean' && !signed;
       return {
         ok: true, path: path, name: p.name, folder: sample.folder || p.folder, size_bytes: sample.size, pages: sample.pages,
-        status: locked ? 'locked' : 'not_encrypted', can_print: !locked, can_copy: !locked, can_edit: !locked,
-        certified: false, signed: false, needed_password: sample.kind === 'password'
+        status: encrypted || signed ? 'locked' : 'not_encrypted',
+        can_print: !encrypted, can_copy: !encrypted, can_edit: !encrypted && !signed,
+        encrypted: encrypted, certified: false, signed: signed, signatures: signed ? 1 : 0,
+        signers: signed ? ['Jordan Reyes'] : [], needed_password: sample.kind === 'password'
       };
     }
     function sampleFor(path) {
@@ -67,7 +71,7 @@
       samples: Object.keys(SAMPLES),
       init: function () {
         return Promise.resolve({
-          version: '1.0.0', qpdf: '12.4.2', native: false,
+          version: '1.1.0', qpdf: '12.4.2', native: false,
           systemTheme: (window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light',
           theme: params.get('theme') || 'auto', saveMode: params.get('save') || 'same',
           size: params.get('size') || 'small', zoom: Number(params.get('zoom')) || (params.get('size') === 'normal' ? 2 : 1),
@@ -118,10 +122,11 @@
       unlock: function (path, dest) {
         var s = sampleFor(path);
         var p = parts(path);
+        var signed = s.kind === 'signed';
         var push = function (pct, step) { if (window.PDFu) window.PDFu.onProgress({ pct: pct, step: step }); };
         return sleep(120).then(function () { push(2, 'open'); return sleep(300); })
-          .then(function () { push(25, unlockedPw[path] ? 'password' : 'restrictions'); return sleep(300); })
-          .then(function () { push(45, 'clearing'); return sleep(250); })
+          .then(function () { push(25, signed ? 'signed' : unlockedPw[path] ? 'password' : 'restrictions'); return sleep(300); })
+          .then(function () { if (signed) { push(45, 'signatures'); } else { push(40, 'clearing'); } return sleep(250); })
           .then(function () {
             var pct = 50;
             return new Promise(function (resolve) {
@@ -136,7 +141,8 @@
             var dir = dest || s.folder;
             if (dest && recent.indexOf(dest) < 0) recent.unshift(dest);
             var out = p.name.replace(/\.pdf$/i, '') + '_Unlocked.pdf';
-            return { ok: true, out_path: dir + '\\' + out, out_dir: dir, out_name: out, same_folder: !dest, signed: false, certified: false };
+            return { ok: true, out_path: dir + '\\' + out, out_dir: dir, out_name: out, same_folder: !dest,
+                     signed: signed, certified: false, decrypted: !signed, signatures_removed: signed ? 1 : 0 };
           });
       },
       openFolder: function () { return Promise.resolve(true); },

@@ -1,3 +1,4 @@
 -r requirements.txt
 pytest>=8
+pypdfium2>=4.30        # renders pages so the tests can check a flattened copy looks identical
 pyinstaller>=6.10

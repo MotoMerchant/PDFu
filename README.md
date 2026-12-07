@@ -16,10 +16,20 @@ labeled disk.
 ## What it does
 
 - **Unlocks permission-restricted PDFs.** Removes the print, copy and edit
-  restrictions and writes `<name>_Unlocked.pdf`. Pages, form fields, bookmarks,
-  layers and images are kept as they are; nothing is re-rendered or flattened.
+  restrictions and writes `<name>_Unlocked.pdf`. Pages, form fields, markups,
+  bookmarks, layers and images are kept as they are; nothing is re-rendered.
   It is the same operation as `qpdf --decrypt`, done by the qpdf engine built
   into the program.
+- **Unlocks digitally signed and sealed PDFs too.** A signed or certified PDF
+  (an engineer's digital seal, say) isn't encrypted, but PDF viewers block
+  editing and page assembly on it. PDFu treats it as locked: UNLOCK flattens
+  each signature, so the copy still *shows* the signature exactly where it was
+  but no longer carries the digital signature, and can be edited. A file that
+  is both encrypted and signed gets both. The copy renders pixel for pixel the
+  same as the original (the tests check this). If a markup sits under a
+  signature, the signature is kept as a locked, read-only stamp markup instead
+  of being painted into the page, so it stays on top. Empty "sign here" fields
+  are left alone.
 - **Never changes the original**, and never overwrites an existing file
   (`_Unlocked_2.pdf`, `_Unlocked_3.pdf` … are used instead). The copy is written
   to a temporary `.part` file and only renamed once it is complete.
@@ -31,10 +41,8 @@ labeled disk.
   the next locked files, so a drawing set that shares one only asks once. It is
   kept in memory only and never saved. A forgotten open password can't be
   recovered.
-- **Tells you when there's nothing to do.** A PDF that isn't encrypted gets
-  "NO LOCK FOUND" and no pointless copy. If editing is blocked by a
-  certification signature (an engineer's digital seal), it says so; that isn't
-  encryption, and PDFu doesn't remove it.
+- **Tells you when there's nothing to do.** A PDF that is neither encrypted
+  nor signed gets "NO LOCK FOUND" and no pointless copy.
 - **Several files at once.** Pick or drop several PDFs; they queue up and
   **LOAD NEXT (n)** feeds the next disk.
 - **Light and dark themes** that follow Windows (or pick one in OPTIONS), and
@@ -105,6 +113,7 @@ PDFu/
 │  ├─ pdfu_main.py          entry point (run.bat and the .exe start here)
 │  └─ pdfu/
 │     ├─ engine.py          unlock engine (pikepdf / qpdf); no UI code
+│     ├─ signatures.py      finds digital signatures and flattens them
 │     ├─ app.py             borderless pywebview window + the Api the UI calls
 │     ├─ settings.py        settings.json (never stores passwords)
 │     ├─ winutil.py         Windows bits: window shape, taskbar minimize, theme, Explorer
@@ -148,7 +157,9 @@ py -m pytest -q
 ```
 
 The tests generate their own PDFs (permission-locked, open-password, unlocked,
-certified, damaged) and check the engine and the API the UI uses.
+signed, certified, damaged) and check the engine and the API the UI uses. The
+signature tests render each original and its unlocked copy with pdfium and
+require every page to match pixel for pixel.
 
 ## Design notes
 
@@ -176,9 +187,11 @@ or a detail had to change for the real program:
 
 ## Good to know
 
-- **Digital signatures:** any change to a signed PDF makes its signatures show
-  as invalid, so the unlocked *copy* will show them as invalid. The original
-  keeps its valid signatures.
+- **Digital signatures:** the unlocked copy keeps how a signature *looks* but
+  not the signature itself, so nothing in the copy proves it was signed, and
+  anything you change in it will still look signed and sealed. Keep the signed
+  original as the document of record; it is never changed and keeps its valid
+  signatures.
 - **Antivirus:** programs packaged with PyInstaller (especially single-file
   ones) are occasionally flagged by mistake. The `onedir` build is flagged less
   often. A copy you build yourself doesn't get the SmartScreen "unknown

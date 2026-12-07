@@ -32,6 +32,11 @@
                  saveas: 'SAVE AS', unlocking: 'BUSY', done: 'DONE', error: 'ERROR' };
 
   function blocked() { return S.mode === 'unlocking' || S.mode === 'saveas'; }
+  function statusLabel() {
+    var f = S.file || {};
+    if (S.mode === 'loaded' && f.signed && f.encrypted === false) return 'SIGNED';
+    return LABELS[S.mode] || '';
+  }
   function baseName(p) { var i = Math.max(p.lastIndexOf('\\'), p.lastIndexOf('/')); return i < 0 ? p : p.slice(i + 1); }
   function dirName(p) { var i = Math.max(p.lastIndexOf('\\'), p.lastIndexOf('/')); return i < 0 ? '' : p.slice(0, i); }
   function isPdf(p) { return /\.pdf$/i.test(p); }
@@ -62,7 +67,7 @@
     dev.style.zoom = S.zoom;
     document.body.classList.toggle('dark-page', theme === 'dark');
 
-    statusEl.textContent = S.winMsg || S.err || S.toast || LABELS[S.mode] || '';
+    statusEl.textContent = S.winMsg || S.err || S.toast || statusLabel();
     outModeEl.textContent = S.same ? 'OUT: SAME FOLDER + _Unlocked' : 'OUT: ASK EACH TIME';
     rocker.setAttribute('aria-pressed', S.same ? 'true' : 'false');
 
@@ -91,7 +96,8 @@
     var lit = Math.round(S.prog.shown / 5);
     for (var i = 0; i < segs.length; i++) segs[i].classList.toggle('on', i < lit);
     var pct = $('#pct'); if (pct) pct.textContent = S.prog.shown + '%';
-    var log = $('#log'); if (log) log.innerHTML = window.Screens.logLines(S.prog.steps, S.prog.shown, S.file ? S.file.name : '');
+    var f = S.file || {};
+    var log = $('#log'); if (log) log.innerHTML = window.Screens.logLines(S.prog.steps, S.prog.shown, f.name || '', f.signatures || 0);
   }
 
   function renderOverlay() {
